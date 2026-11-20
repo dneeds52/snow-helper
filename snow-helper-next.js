@@ -35,7 +35,7 @@
   var KEY = 'snNext_v1';
   var LANES = { '': 'Initial Action', '0': 'Update Needed', '1': 'Update Needed', '2': 'Prioritize', '3': 'Discuss',
                 '4': 'Scheduled', '5': 'Blocked', '6': 'Deferred', '7': 'DC Move', '8': 'ASAP PC' };
-  var STEP_COLOR = { blocked: '#fb7185', top: '#f87171', initial: '#a78bfa', update: '#fbbf24', quick: '#fb923c', adhoc: '#67e8f9', prioritize: '#60a5fa' };
+  var STEP_COLOR = { sched: '#38bdf8', blocked: '#fb7185', top: '#f87171', initial: '#a78bfa', update: '#fbbf24', quick: '#fb923c', adhoc: '#67e8f9', prioritize: '#60a5fa' };
 
   var MOCK = window.SNNEXT_MOCK || null; // preview/testing only
   var tok = MOCK ? 'mock' : window.g_ck;
@@ -179,7 +179,23 @@
   function shortDate(iso) { if (!iso) return ''; var d = new Date(Date.parse(iso.replace(' ', 'T') + 'Z')); return (d.getMonth() + 1) + '/' + d.getDate() + '/' + String(d.getFullYear()).slice(2); }
   function isParked(t) { var d = daysUntil(t.due); return d != null && d > PARK_LEAD; }
   // tickets: a far-off due date only parks it once it has an Order and an owner (new tickets always show)
-  function parkedNow(t) { return isParked(t) && (isItem(t) || (S.parked && S.parked[t.id]) || (t.lane !== '' && !t.unassigned)); }
+  // Scheduled: a ticket in Order 4x with a due date (or an item with schedAt) hides until that exact time, then comes back on top
+  function schedAt(x) {
+    if (isItem(x)) return x.schedAt || null;
+    if (x.lane !== '4' || !x.due) return null;
+    var t = Date.parse(x.due.replace(' ', 'T') + 'Z'); return isNaN(t) ? null : t;
+  }
+  function schedLater(x) { var s2 = schedAt(x); return s2 != null && s2 > Date.now(); }
+  function schedDue(x) { var s2 = schedAt(x); return s2 != null && s2 <= Date.now(); }
+  function whenTxt(ms) { var d = new Date(ms); return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + hm(ms); }
+  function setDueRaw(t, val) {
+    if (MOCK) return Promise.resolve(MOCK.write(t.table, t.id, { due_date: val }));
+    return fetch(BASE + '/api/now/table/' + t.table + '/' + t.id + '?sysparm_input_display_value=false', {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-UserToken': tok },
+      body: JSON.stringify({ due_date: val })
+    }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
+  }
+  function parkedNow(t) { return t.lane !== '4' && isParked(t) && (isItem(t) || (S.parked && S.parked[t.id]) || (t.lane !== '' && !t.unassigned)); }
   function q(table, query, fields, limit) {
     return api('/api/now/table/' + table + '?sysparm_query=' + encodeURIComponent(query) + '&sysparm_fields=' + fields +
       '&sysparm_display_value=all&sysparm_exclude_reference_link=true&sysparm_limit=' + (limit || 500));
@@ -461,7 +477,7 @@
   function isWaiting(x) { var ws = waitState(x); return !!(ws && !ws.back); }
   var lastWaitCount = -1;
   function waitTick() {
-    var n = tickets.concat(S.adhoc).filter(isWaiting).length;
+    var n = tickets.concat(S.adhoc).filter(function (x) { return isWaiting(x) || schedLater(x); }).length;
     if (lastWaitCount >= 0 && n !== lastWaitCount && tab === 'next') keepTyping(render);
     lastWaitCount = n;
   }
@@ -470,9 +486,9 @@
     var out = [], used = {};
     function push(step, item, why) { if (used[item.id]) return; used[item.id] = 1; out.push({ step: step, item: item, why: why }); }
     // touched today (a work note or comment from today) stays in its bucket but counts as done
-    var live = tickets.filter(function (t) { return !grouped(t) && !S.skip[t.id] && !parkedNow(t) && !isWaiting(t); });
+    var live = tickets.filter(function (t) { return !grouped(t) && !S.skip[t.id] && !parkedNow(t) && !isWaiting(t) && !schedLater(t); });
     // your items that are in the walk today (done-today ones stay so counts don't jump)
-    var items = S.adhoc.filter(function (a) { return (!a.done || a.done === TODAY) && S.skip[a.id] !== TODAY && !isParked(a) && !isWaiting(a); });
+    var items = S.adhoc.filter(function (a) { return (!a.done || a.done === TODAY) && S.skip[a.id] !== TODAY && !isParked(a) && !isWaiting(a) && !schedLater(a); });
     function itemsIn(l) { return items.filter(function (a) { return itemLane(a) === l; }); }
     // merge two lists that are each already in order; "older first" decides who goes next
     function mergeByAge(ts, tsAge, its) {
@@ -483,6 +499,9 @@
       }
       return out2;
     }
+    // 00. Scheduled - its time has come, earliest first
+    live.concat(items).filter(schedDue).sort(function (a, b) { return schedAt(a) - schedAt(b); })
+      .forEach(function (x) { push('sched', x, 'Scheduled for ' + whenTxt(schedAt(x))); });
     // 0. Important - anything you pinned, in the order you pinned it
     S.pin = S.pin || {};
     live.concat(items).filter(function (x) { return S.pin[x.id]; }).sort(function (a, b) { return S.pin[a.id] < S.pin[b.id] ? -1 : 1; })
@@ -518,7 +537,7 @@
     });
     return out;
   }
-  var STEP_NAME = { blocked: 'Blocked', top: 'Important', initial: 'Initial Action', update: 'Update Needed', quick: 'Quick win', adhoc: 'Your items', prioritize: 'Prioritize' };
+  var STEP_NAME = { sched: 'Scheduled', blocked: 'Blocked', top: 'Important', initial: 'Initial Action', update: 'Update Needed', quick: 'Quick win', adhoc: 'Your items', prioritize: 'Prioritize' };
 
   /* ---------------- views ---------------- */
   function btn(a, label, style, id) { return '<button data-a="' + a + '"' + (id ? ' data-id="' + id + '"' : '') + ' style="padding:8px 12px;border-radius:7px;font:inherit;font-size:13px;font-weight:600;cursor:pointer;' + (style || 'border:1px solid #2a2a3e;background:none;color:#e2e8f0') + '">' + label + '</button>'; }
@@ -536,7 +555,7 @@
     if (tab === 'settings') return renderSettings();
   }
 
-  var ORDER = ['top', 'initial', 'update', 'blocked', 'quick', 'prioritize'];
+  var ORDER = ['sched', 'top', 'initial', 'update', 'blocked', 'quick', 'prioritize'];
   var lastActive = null;
   function buckets() {
     var queue = buildQueue(), seen = S.seen[TODAY] || [], B = {};
@@ -559,7 +578,7 @@
   // new arrivals you haven't been through yet: [{step, id}]
   function pendingNew(B) {
     var ids = (S.newIds && S.newIds.day === TODAY) ? S.newIds.ids : [], out = [];
-    ORDER.forEach(function (k) { B[k].items.forEach(function (x) { if (!x.done && ids.indexOf(x.item.id) >= 0) out.push({ step: k, id: x.item.id }); }); });
+    ORDER.forEach(function (k) { B[k].items.forEach(function (x) { if (!x.done && (ids.indexOf(x.item.id) >= 0 || k === 'sched')) out.push({ step: k, id: x.item.id }); }); });
     return out;
   }
   var openBucket = null, searchQ = '';
@@ -573,7 +592,7 @@
     if (!hits.length) return '<div style="font-size:12px;color:#64748b;padding:6px 2px">No match in your tickets.</div>';
     return hits.map(function (x) {
       if (grouped(x)) { var gp = byId(x.groupedUnder); return '<button data-a="pick" data-id="' + esc(gp.id) + '" style="display:block;width:100%;padding:6px 8px;margin-bottom:3px;border:1px solid #2a2a3e;border-radius:6px;background:#1a1a2e;color:#cbd5e1;font:inherit;font-size:12px;text-align:left;cursor:pointer"><span style="font-family:Consolas,monospace;color:#60a5fa">' + esc(x.number) + '</span> <span style="color:#64748b">\u00b7 with ' + esc(gp.number) + '</span><div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x.sd) + '</div></button>'; }
-      var k = inWalk[x.id], why = k ? STEP_NAME[k] : isWaiting(x) ? 'Waiting on reply' : parkedNow(x) || (isItem(x) && isParked(x)) ? 'Parked until ' + shortDate(x.due) : S.skip[x.id] ? 'Skipped today' : isItem(x) ? (ITEM_LANES.filter(function (l) { return l[0] === itemLane(x); })[0] || ['', ''])[1] : (LANES[x.lane] || 'Not in the walk');
+      var k = inWalk[x.id], why = k ? STEP_NAME[k] : schedLater(x) ? 'Scheduled for ' + whenTxt(schedAt(x)) : isWaiting(x) ? 'Waiting on reply' : parkedNow(x) || (isItem(x) && isParked(x)) ? 'Parked until ' + shortDate(x.due) : S.skip[x.id] ? 'Skipped today' : isItem(x) ? (ITEM_LANES.filter(function (l) { return l[0] === itemLane(x); })[0] || ['', ''])[1] : (LANES[x.lane] || 'Not in the walk');
       var head = '<span style="font-family:Consolas,monospace;color:' + (isItem(x) ? '#67e8f9' : '#60a5fa') + '">' + esc(isItem(x) ? (x.label || 'Item') : x.number) + '</span> <span style="color:#64748b">\u00b7 ' + esc(why) + '</span>';
       var title = '<div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(isItem(x) ? x.title : x.sd) + '</div>';
       if (k) return '<button data-a="pick" data-id="' + esc(x.id) + '" style="display:block;width:100%;padding:6px 8px;margin-bottom:3px;border:1px solid #2a2a3e;border-radius:6px;background:#1a1a2e;color:#cbd5e1;font:inherit;font-size:12px;text-align:left;cursor:pointer">' + head + title + '</button>';
@@ -593,7 +612,7 @@
     var h = '<div style="margin-bottom:14px">';
     ORDER.forEach(function (k) {
       var b = B[k], col = STEP_COLOR[k];
-      if ((k === 'quick' || k === 'top' || k === 'blocked') && !b.total) return;
+      if ((k === 'quick' || k === 'top' || k === 'blocked' || k === 'sched') && !b.total) return;
       var isActive = k === active, finished = !b.next;
       var icon = finished ? '\u2713' : (isActive ? '\u25cf' : '\u25cb');
       var count = !b.total ? 'none' : finished ? 'done' : isActive ? (k === 'prioritize' ? 'next up' : (b.done + 1) + ' of ' + b.total) : (k === 'prioritize' ? '' : String(b.total - b.done));
@@ -630,9 +649,10 @@
       li(b('Log time') + ' (+\u00bdh, +1h\u2026) before you move on.') +
       li(b('Next') + ' when you\u2019re done with it for now.') +
       li(b('Skip for today') + ', ' + b('\u23f3 Waiting on reply') + ', or ' + b('Park') + ' (much later) if it\u2019s not for now.') +
+      li(b('\ud83d\udcc5 Schedule') + ' hides it until a date and time you pick, then it comes back at the top. Sets the ticket\u2019s due date and Order 40.') +
       '<div style="font-size:11px;font-weight:700;letter-spacing:.1em;color:#67e8f9;margin:12px 0 2px">GOOD TO KNOW</div>' +
       li(b('Group queue') + ' switch adds the group\u2019s unassigned tickets on your queue day.') +
-      li('It only reads ServiceNow. The one exception: ' + b('Park') + ' sets the ticket\u2019s due date.') +
+      li('It mostly reads ServiceNow. ' + b('Park') + ' and ' + b('Schedule') + ' set the ticket\u2019s due date; Schedule also sets Order 40.') +
       li('Your skips, items, and time are saved in this browser only.') +
       li(b('?') + ' in the header has the short how-to anytime.') +
       '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px">' + btn('welcomed', 'Show my tickets \u2192', PRI) + btn('close', 'Not now') + '</div>';
@@ -739,6 +759,7 @@
     if (isTicket) h += btn('open', 'Open ticket', PRI, it.id) + btn('find', 'Find', null, it.id);
     else h += btn('adone', '\u2713 Done', GO, it.id);
     h += btn('next', 'Next \u2192', null, it.id) + '</div>';
+    if (cur.step === 'sched') h += '<div style="font-size:12px;color:#94a3b8;margin:-2px 0 10px">Stays at the top until you change its Order' + (isTicket ? '' : ' or mark it done') + ', or Schedule it again.</div>';
     if (cur.step === 'blocked') {
       h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:-2px 0 6px">' +
         btn('stillblocked', '\u2713 Still blocked', 'border:1px solid #fb7185;background:#fb718522;color:#fb7185', it.id) +
@@ -766,6 +787,15 @@
     h += '</div>';
     if (!isTicket) h += '<div style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:12px;color:#94a3b8">Move to ' +
       '<select data-a="movelane" data-id="' + it.id + '" style="padding:5px 7px;background:#1a1a2e;border:1px solid #2a2a3e;border-radius:6px;color:#e2e8f0;font:inherit;font-size:12px;color-scheme:dark">' + laneOptions(itemLane(it)) + '</select></div>';
+    {
+      var sd0 = new Date(); sd0.setDate(sd0.getDate() + 1); sd0.setHours(9, 0, 0, 0);
+      var sdv = sd0.getFullYear() + '-' + pad(sd0.getMonth() + 1) + '-' + pad(sd0.getDate()) + 'T09:00';
+      h += '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px">' +
+        btn('schedopen', '\ud83d\udcc5 Schedule\u2026', 'border:1px solid #2a2a3e;background:none;color:#94a3b8', it.id) +
+        '<span id="snnSchedRow" style="display:none;gap:6px;align-items:center"><input type="datetime-local" id="snnSchedAt" value="' + sdv + '" style="padding:5px 7px;background:#1a1a2e;border:1px solid #2a2a3e;border-radius:6px;color:#e2e8f0;font:inherit;font-size:12px;color-scheme:dark">' +
+        btn('schedgo', 'Schedule', 'border:1px solid #38bdf8;background:none;color:#38bdf8;padding:5px 10px', it.id) + '</span></div>' +
+        '<div id="snnSchedMsg" style="font-size:12px;margin-top:6px;min-height:0"></div>';
+    }
     {
       var pdv = parkDate();
       h += '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px">' +
@@ -940,7 +970,7 @@
       return '<div style="display:flex;align-items:center;gap:6px;padding:8px 0;border-top:1px solid #2a2a3e">' +
         '<span style="flex:1;min-width:0;' + (done ? 'color:#64748b;text-decoration:line-through' : '') + '">' + (a.label ? '<span style="font-size:11px;color:#67e8f9">' + esc(a.label) + '</span> ' : '') + esc(a.title) +
         (a.details && !done ? '<span style="display:block;font-size:12px;color:#94a3b8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(a.details.split('\n')[0]) + '</span>' : '') +
-        (done ? '' : '<span style="display:block;font-size:11px;color:#64748b">' + esc((ITEM_LANES.filter(function (l) { return l[0] === itemLane(a); })[0] || ['', ''])[1]) + (isParked(a) ? ' \u00b7 parked until ' + esc(shortDate(a.due)) : '') + '</span>') + '</span>' +
+        (done ? '' : '<span style="display:block;font-size:11px;color:#64748b">' + esc((ITEM_LANES.filter(function (l) { return l[0] === itemLane(a); })[0] || ['', ''])[1]) + (isParked(a) ? ' \u00b7 parked until ' + esc(shortDate(a.due)) : '') + (schedLater(a) ? ' \u00b7 scheduled for ' + esc(whenTxt(a.schedAt)) : '') + '</span>') + '</span>' +
         (done ? '<button data-a="areopen" data-id="' + a.id + '" title="Not done after all" style="' + ic + 'color:#94a3b8;font-size:12px;text-decoration:underline">reopen</button>' :
           '<button data-a="aedit" data-id="' + a.id + '" title="Edit" style="' + ic + 'color:#94a3b8">\u270e</button>' +
           '<button data-a="adone" data-id="' + a.id + '" title="Mark done" style="' + ic + 'color:#34d399">\u2713</button>' +
@@ -1338,6 +1368,20 @@
       t.due = ymd + ' 17:00:00'; S.parked = S.parked || {}; S.parked[id] = ymd; delete S.cur; save(); render();
     }).catch(function (e) { parkMsg('Couldn\u2019t set the due date (' + e.message + '). Nothing changed.', true); });
   }
+  function schedMsg(t, bad) { var m = document.getElementById('snnSchedMsg'); if (m) { m.textContent = t; m.style.color = bad ? '#f87171' : '#94a3b8'; } }
+  function schedule(id, val) {
+    var ms = val ? new Date(val).getTime() : NaN;
+    if (isNaN(ms)) { schedMsg('Pick a date and time first.', true); return; }
+    if (ms <= Date.now()) { schedMsg('Pick a time in the future.', true); return; }
+    var t = byId(id), a = t ? null : itemById(id); if (!t && !a) return;
+    if (S.pin) delete S.pin[id];
+    if (a) { a.schedAt = ms; delete S.cur; save(); render(); return; }
+    var utc = new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
+    schedMsg('Setting due date' + (t.lane !== '4' ? ' and Order 40' : '') + '\u2026');
+    setDueRaw(t, utc).then(function () { return t.lane === '4' ? null : setOrder(t, '40'); }).then(function () {
+      t.due = utc; if (t.lane !== '4') { t.order = '40'; t.lane = '4'; } delete S.cur; save(); render();
+    }).catch(function (e) { schedMsg('Couldn\u2019t schedule it (' + e.message + '). Check the ticket.', true); });
+  }
   function unpark(id, el) {
     var t = byId(id), a = t ? null : itemById(id);
     if (a) { a.due = ''; if (S.parked) delete S.parked[id]; save(); render(); return; }
@@ -1462,6 +1506,8 @@
       case 'parkother': var po = document.getElementById('snnParkOther'); po.style.display = po.style.display === 'none' ? 'inline-flex' : 'none'; break;
       case 'parkgo': var dv2 = document.getElementById('snnParkDate').value; if (!dv2) { parkMsg('Pick a date first.', true); break; } park(id, dv2); break;
       case 'unpark': unpark(id, el); break;
+      case 'schedopen': var sr = document.getElementById('snnSchedRow'); sr.style.display = sr.style.display === 'none' ? 'inline-flex' : 'none'; break;
+      case 'schedgo': schedule(id, document.getElementById('snnSchedAt').value); break;
       case 'tab-parked': setTab('parked'); break;
       case 'tab-next': setTab('next'); break;
       case 'find': findOnPage(id); break;
