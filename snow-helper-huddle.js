@@ -43,6 +43,13 @@
       '&sysparm_display_value=all&sysparm_exclude_reference_link=true&sysparm_limit=' + (limit || 500));
   }
   function link(table, id) { return BASE + '/' + table + '.do?sys_id=' + id; }
+  function listLink(table, query) { return BASE + '/' + table + '_list.do?sysparm_query=' + encodeURIComponent(query); }
+  // the person's lists in ServiceNow, so the headings can open them for updating
+  function projectsLink(uid) { return listLink('pm_project', 'active=true^RLQUERYresource_plan.task,>=1^members_listLIKE' + uid + '^ENDRLQUERY'); }
+  function top5Link(uid) {
+    var h = function (c) { return 'sys_class_name=' + c + '^active=true^assignment_group=' + GROUP + '^u_rankingBETWEEN1@5^assigned_to=' + uid; };
+    return listLink('task', 'NQ' + h('sc_task') + '^NQ' + h('incident') + '^ORDERBYu_ranking');
+  }
   function ymd(s) { var m = String(s || '').match(/(\d{4})-(\d{2})-(\d{2})/); return m ? m[1] + '-' + m[2] + '-' + m[3] : ''; }
   function mdy(s) { var d = ymd(s); if (!d) return ''; var p = d.split('-'); return (+p[1]) + '/' + (+p[2]) + '/' + p[0].slice(2); }
   function huddleDate() { var n = new Date(); n.setHours(0, 0, 0, 0); n.setDate(n.getDate() + ((HUDDLE_DAY - n.getDay() + 7) % 7)); return n; }
@@ -76,7 +83,7 @@
           var top = topRows.filter(function (x) { return v(x.assigned_to) === t.id; }).map(function (x) {
             return { id: v(x.sys_id), table: v(x.sys_class_name), number: dv(x.number), name: dv(x.short_description), rank: +v(x.u_ranking) || 0, state: dv(x.state) };
           }).sort(function (a, b) { return a.rank - b.rank; });
-          return { name: t.name, projects: proj, top: top };
+          return { name: t.name, id: t.id, projects: proj, top: top };
         });
         var lives = [];
         people.forEach(function (pp) { pp.projects.forEach(function (p) { var d = daysUntil(p.golive); if (d !== null && d >= 0 && d <= GOLIVE_DAYS + daysUntil(ymdOf(huddleDate()))) lives.push({ when: p.golive, name: p.name, number: p.number, who: pp.name }); }); });
@@ -96,10 +103,10 @@
     h += '</ul><p><b>Team updates</b></p><ul>';
     d.people.forEach(function (p) {
       h += '<li><b>' + esc(p.name) + '</b><ul>';
-      h += '<li><u>Projects</u><ul>' + (p.projects.length ? p.projects.map(function (x) {
+      h += '<li><a href="' + esc(projectsLink(p.id)) + '"><u>Projects</u></a><ul>' + (p.projects.length ? p.projects.map(function (x) {
         return '<li><a href="' + esc(link('pm_project', x.id)) + '">' + esc(x.name) + '</a> (' + esc(x.number) + ') – ' + esc(x.state) + (x.golive ? ' – Next go-live ' + esc(mdy(x.golive)) : '') + '</li>';
       }).join('') : '<li>No active projects</li>') + '</ul></li>';
-      h += '<li><u>Top 5</u><ul>' + (p.top.length ? p.top.map(function (x) {
+      h += '<li><a href="' + esc(top5Link(p.id)) + '"><u>Top 5</u></a><ul>' + (p.top.length ? p.top.map(function (x) {
         return '<li>#' + x.rank + ' <a href="' + esc(link(x.table, x.id)) + '">' + esc(x.number) + '</a> – ' + esc(x.name) + ' – ' + esc(x.state) + '</li>';
       }).join('') : '<li>Nothing ranked</li>') + '</ul></li>';
       h += '<li>Updates: </li></ul></li>';
