@@ -59,6 +59,34 @@
   // the "Next Go Live" field is a custom field; find it by name so we don't depend on its exact name
   function goLiveOf(p) { var k = Object.keys(p).filter(function (k) { return /go_?live/i.test(k); }); for (var i = 0; i < k.length; i++) { var x = v(p[k[i]]); if (ymd(x)) return x; } return ''; }
 
+
+  /* Latest work note per ticket. First try the notes table (sys_journal_field); many accounts can't read it
+     (it just comes back empty), so for anything still missing, read the ticket's own Work notes text,
+     which ServiceNow returns newest first as "2026-12-09 14:00:00 - Kelsy Hodde (Work notes)\nthe note...". */
+  function lastWorkNotes(rows) {
+    var out = {}, ids = rows.map(function (x) { return v(x.sys_id); }).filter(Boolean);
+    if (!ids.length) return Promise.resolve(out);
+    return q('sys_journal_field', 'element=work_notes^element_idIN' + ids.join(',') + '^ORDERBYDESCsys_created_on',
+      'element_id,value,sys_created_on,sys_created_by', 2000).catch(function () { return []; }).then(function (r) {
+      r.forEach(function (n) { var id = v(n.element_id); if (id && !out[id]) out[id] = { when: v(n.sys_created_on), who: v(n.sys_created_by), text: shorten(v(n.value)) }; });
+      var byTable = {};
+      rows.forEach(function (x) { var id = v(x.sys_id); if (id && !out[id]) (byTable[v(x.sys_class_name)] = byTable[v(x.sys_class_name)] || []).push(id); });
+      return Promise.all(Object.keys(byTable).map(function (tb) {
+        return q(tb, 'sys_idIN' + byTable[tb].join(','), 'sys_id,work_notes', 500).then(function (rr) {
+          rr.forEach(function (x) { var n = firstEntry(dv(x.work_notes)); if (n) out[v(x.sys_id)] = n; });
+        }).catch(function () {});
+      }));
+    }).then(function () { return out; });
+  }
+  function firstEntry(text) {
+    var re = /(\d{1,4})[-\/.](\d{1,2})[-\/.](\d{2,4})\s+\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?\s+-\s+([^\n(]*?)\s*\((?:Work notes)\)\s*\n?/i;
+    var m = re.exec(String(text || '')); if (!m) return null;
+    var rest = String(text).slice(m.index + m[0].length);
+    var next = rest.search(/\n\s*\d{1,4}[-\/.]\d{1,2}[-\/.]\d{2,4}\s+\d{1,2}:\d{2}[^\n]*\((?:Work notes|Additional comments|Comments)\)/i);
+    var y = m[1].length === 4 ? m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2) : (m[3].length === 4 ? m[3] : '20' + m[3]) + '-' + ('0' + m[1]).slice(-2) + '-' + ('0' + m[2]).slice(-2);
+    return { when: y, who: m[4], text: shorten(next >= 0 ? rest.slice(0, next) : rest) };
+  }
+
   /* ---------------- data ---------------- */
   function loadAll() {
     var memberQ = TEAM.map(function (t) { return 'members_listLIKE' + t.id; }).join('^OR');
@@ -68,15 +96,12 @@
     return Promise.all([plans, tops]).then(function (r) {
       var planRows = r[0], topRows = r[1];
       var tIds = topRows.map(function (x) { return v(x.sys_id); }).filter(Boolean);
-      var notesP = tIds.length ? q('sys_journal_field', 'element=work_notes^element_idIN' + tIds.join(',') + '^ORDERBYDESCsys_created_on',
-        'element_id,value,sys_created_on,sys_created_by', 2000).catch(function () { return []; }) : Promise.resolve([]);
+      var notesP = lastWorkNotes(topRows);
       var projIds = {}; planRows.forEach(function (p) { var t = v(p.task); if (t) projIds[t] = true; });
       var ids = Object.keys(projIds);
       var projP = ids.length ? q('pm_project', 'sys_idIN' + ids.join(',') + '^active=true', '', 500) : Promise.resolve([]);
       return Promise.all([projP, notesP]).then(function (pn) {
-        var projects = pn[0], lastNote = {};
-        // newest first, so the first note seen for a ticket is its latest
-        pn[1].forEach(function (n) { var id = v(n.element_id); if (id && !lastNote[id]) lastNote[id] = { when: v(n.sys_created_on), who: v(n.sys_created_by), text: shorten(v(n.value)) }; });
+        var projects = pn[0], lastNote = pn[1];
         var byId = {}; projects.forEach(function (p) { byId[v(p.sys_id)] = p; });
         var people = TEAM.map(function (t) {
           var seen = {}, proj = [];
