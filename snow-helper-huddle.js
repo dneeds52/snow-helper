@@ -18,6 +18,7 @@
     { name: 'Gui',      id: '2e0e454edbddaa00cdb372fc0f9619c3' },
     { name: 'Victoria', id: '79a3054e47e95e9042f9ccdf016d431e' }
   ];
+  var SHOW_TOP = 5;      // ranked items shown per person before "Show N more"
   var GOLIVE_DAYS = 30;  // go-lives within this many days AFTER the huddle date
   var HUDDLE_DAY = 3;    // huddle weekday (0=Sun .. 3=Wed); the go-live window is counted from the next one
 
@@ -127,20 +128,26 @@
   }
 
   /* ---------------- render (same HTML is used on screen and for OneNote) ---------------- */
-  function buildHtml(d) {
+  function buildHtml(d, forCopy) {
     var h = '<div style="font-family:Calibri,Arial,sans-serif;font-size:11pt">';
     var hd = huddleDate(), end = new Date(hd); end.setDate(end.getDate() + GOLIVE_DAYS);
     h += '<p><b>Upcoming LIVES (through ' + mdy(ymdOf(end)) + ', 30 days after the ' + mdy(ymdOf(hd)) + ' huddle)</b></p><ul>';
     h += d.lives.length ? d.lives.map(function (l) { return '<li>' + esc(mdy(l.when)) + ' – ' + esc(l.name) + ' (' + esc(l.number) + ') – ' + esc(l.who) + '</li>'; }).join('') : '<li>None in that window</li>';
     h += '</ul><p><b>Team updates</b></p><ul>';
-    d.people.forEach(function (p) {
+    d.people.forEach(function (p, i) {
       h += '<li><b>' + esc(p.name) + '</b><ul>';
       h += '<li><a href="' + esc(projectsLink(p.id)) + '"><u>Projects</u></a><ul>' + (p.projects.length ? p.projects.map(function (x) {
         return '<li><a href="' + esc(link('pm_project', x.id)) + '">' + esc(x.name) + '</a> (' + esc(x.number) + ') – ' + esc(x.state) + (x.golive ? ' – Next go-live ' + esc(mdy(x.golive)) : '') + '<ul><li>&nbsp;</li></ul></li>';
       }).join('') : '<li>No active projects</li>') + '</ul></li>';
-      h += '<li><a href="' + esc(top5Link(p.id)) + '"><u>Top 5</u></a><ul>' + (p.top.length ? p.top.map(function (x) {
+      var item = function (x) {
         return '<li>#' + x.rank + ' <a href="' + esc(link(x.table, x.id)) + '">' + esc(x.number) + '</a> – ' + esc(x.name) + ' – ' + esc(x.state) + '<ul><li>' + (x.note ? '<i>' + esc(mdy(x.note.when)) + ' ' + esc(x.note.who) + ':</i> ' + esc(x.note.text) : '&nbsp;') + '</li></ul></li>';
-      }).join('') : '<li>Nothing ranked</li>') + '</ul></li>';
+      };
+      // first 5 by ranking; the rest sit behind "Show N more" on screen, and become a link to ServiceNow in the OneNote copy
+      var first = p.top.slice(0, SHOW_TOP), rest = p.top.slice(SHOW_TOP), more = '';
+      if (rest.length) more = forCopy
+        ? '<li><a href="' + esc(top5Link(p.id)) + '">+' + rest.length + ' more ranked in ServiceNow</a></li>'
+        : '<li><a href="#" data-more="' + i + '">Show ' + rest.length + ' more</a><ul id="snHuddleMore' + i + '" style="display:none">' + rest.map(item).join('') + '</ul></li>';
+      h += '<li><a href="' + esc(top5Link(p.id)) + '"><u>Top 5</u></a><ul>' + (p.top.length ? first.map(item).join('') + more : '<li>Nothing ranked</li>') + '</ul></li>';
       h += '</ul></li>';
     });
     return h + '</ul></div>';
@@ -175,10 +182,17 @@
   function run() {
     copyBtn.style.display = 'none';
     body.innerHTML = '<p>Loading from ServiceNow…</p>';
-    loadAll().then(function (d) { html = buildHtml(d); body.innerHTML = html; copyBtn.style.display = 'inline-block'; })
+    loadAll().then(function (d) { html = buildHtml(d, true); body.innerHTML = buildHtml(d, false); copyBtn.style.display = 'inline-block'; })
       .catch(function (e) { body.innerHTML = '<p style="color:#b91c1c">Couldn’t load (' + esc(e && e.message) + '). Make sure you’re signed in to ServiceNow and try Refresh.</p>'; });
   }
   copyBtn.onclick = function () { copyHtml(html, copyBtn); };
+  body.onclick = function (e) {
+    var a = e.target.closest && e.target.closest('a[data-more]'); if (!a) return;
+    e.preventDefault();
+    var ul = document.getElementById('snHuddleMore' + a.getAttribute('data-more')), open = ul.style.display !== 'none';
+    ul.style.display = open ? 'none' : 'block';
+    a.textContent = open ? 'Show ' + ul.children.length + ' more' : 'Show less';
+  };
   refBtn.onclick = run;
   run();
 })();
