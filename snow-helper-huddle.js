@@ -2,7 +2,7 @@
    Loaded by the SNOW menu bookmarklet (snow-helper-menu.js) on any ServiceNow page.
    READ-ONLY: it only reads ServiceNow (with your own login, like What's Next) and never changes anything.
    Shows, per person: active projects they have a resource plan on (with project name and Next Go Live),
-   and their Top 5 tickets (Ranking 1-5). "Copy for OneNote" copies it as formatted text to paste into OneNote.
+   and their Top 5 tickets (Ranking 1-5) with each ticket's latest work note. "Copy for OneNote" copies it as formatted text to paste into OneNote.
    Show/hide uses element.style.display only (repo rule). */
 (function () {
   'use strict';
@@ -42,6 +42,7 @@
       (fields ? '&sysparm_fields=' + fields : '') +
       '&sysparm_display_value=all&sysparm_exclude_reference_link=true&sysparm_limit=' + (limit || 500));
   }
+  function shorten(t) { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > 300 ? t.slice(0, 300) + '…' : t; }
   function link(table, id) { return BASE + '/' + table + '.do?sys_id=' + id; }
   function listLink(table, query) { return BASE + '/' + table + '_list.do?sysparm_query=' + encodeURIComponent(query); }
   // the person's lists in ServiceNow, so the headings can open them for updating
@@ -66,10 +67,16 @@
     var tops = q('task', 'NQ' + topQ('sc_task') + '^NQ' + topQ('incident') + '^ORDERBYu_ranking', 'sys_id,sys_class_name,number,short_description,assigned_to,u_ranking,state', 500);
     return Promise.all([plans, tops]).then(function (r) {
       var planRows = r[0], topRows = r[1];
+      var tIds = topRows.map(function (x) { return v(x.sys_id); }).filter(Boolean);
+      var notesP = tIds.length ? q('sys_journal_field', 'element=work_notes^element_idIN' + tIds.join(',') + '^ORDERBYDESCsys_created_on',
+        'element_id,value,sys_created_on,sys_created_by', 2000).catch(function () { return []; }) : Promise.resolve([]);
       var projIds = {}; planRows.forEach(function (p) { var t = v(p.task); if (t) projIds[t] = true; });
       var ids = Object.keys(projIds);
       var projP = ids.length ? q('pm_project', 'sys_idIN' + ids.join(',') + '^active=true', '', 500) : Promise.resolve([]);
-      return projP.then(function (projects) {
+      return Promise.all([projP, notesP]).then(function (pn) {
+        var projects = pn[0], lastNote = {};
+        // newest first, so the first note seen for a ticket is its latest
+        pn[1].forEach(function (n) { var id = v(n.element_id); if (id && !lastNote[id]) lastNote[id] = { when: v(n.sys_created_on), who: v(n.sys_created_by), text: shorten(v(n.value)) }; });
         var byId = {}; projects.forEach(function (p) { byId[v(p.sys_id)] = p; });
         var people = TEAM.map(function (t) {
           var seen = {}, proj = [];
@@ -81,7 +88,7 @@
           });
           proj.sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); });
           var top = topRows.filter(function (x) { return v(x.assigned_to) === t.id; }).map(function (x) {
-            return { id: v(x.sys_id), table: v(x.sys_class_name), number: dv(x.number), name: dv(x.short_description), rank: +v(x.u_ranking) || 0, state: dv(x.state) };
+            return { note: lastNote[v(x.sys_id)] || null, id: v(x.sys_id), table: v(x.sys_class_name), number: dv(x.number), name: dv(x.short_description), rank: +v(x.u_ranking) || 0, state: dv(x.state) };
           }).sort(function (a, b) { return a.rank - b.rank; });
           return { name: t.name, id: t.id, projects: proj, top: top };
         });
@@ -104,12 +111,12 @@
     d.people.forEach(function (p) {
       h += '<li><b>' + esc(p.name) + '</b><ul>';
       h += '<li><a href="' + esc(projectsLink(p.id)) + '"><u>Projects</u></a><ul>' + (p.projects.length ? p.projects.map(function (x) {
-        return '<li><a href="' + esc(link('pm_project', x.id)) + '">' + esc(x.name) + '</a> (' + esc(x.number) + ') – ' + esc(x.state) + (x.golive ? ' – Next go-live ' + esc(mdy(x.golive)) : '') + '</li>';
+        return '<li><a href="' + esc(link('pm_project', x.id)) + '">' + esc(x.name) + '</a> (' + esc(x.number) + ') – ' + esc(x.state) + (x.golive ? ' – Next go-live ' + esc(mdy(x.golive)) : '') + '<ul><li>&nbsp;</li></ul></li>';
       }).join('') : '<li>No active projects</li>') + '</ul></li>';
       h += '<li><a href="' + esc(top5Link(p.id)) + '"><u>Top 5</u></a><ul>' + (p.top.length ? p.top.map(function (x) {
-        return '<li>#' + x.rank + ' <a href="' + esc(link(x.table, x.id)) + '">' + esc(x.number) + '</a> – ' + esc(x.name) + ' – ' + esc(x.state) + '</li>';
+        return '<li>#' + x.rank + ' <a href="' + esc(link(x.table, x.id)) + '">' + esc(x.number) + '</a> – ' + esc(x.name) + ' – ' + esc(x.state) + '<ul><li>' + (x.note ? '<i>' + esc(mdy(x.note.when)) + ' ' + esc(x.note.who) + ':</i> ' + esc(x.note.text) : '&nbsp;') + '</li></ul></li>';
       }).join('') : '<li>Nothing ranked</li>') + '</ul></li>';
-      h += '<li>Updates: </li></ul></li>';
+      h += '</ul></li>';
     });
     return h + '</ul></div>';
   }
