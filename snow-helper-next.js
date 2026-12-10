@@ -24,7 +24,7 @@
   /* Per-person settings (saved in this browser). Existing users keep their original setup; new users start blank. */
   function cfg() {
     if (!S.settings) S.settings = S.isNew ? { queueDays: [], parkDate: '', projects: [] }
-      : { queueDays: [3], parkDate: '2027-02-22', projects: [{ name: 'Nashoba', nicknames: ['Noshoba', 'NV', 'Nashoba Valley'] }] };
+      : { queueDays: [1], parkDate: '2027-02-22', projects: [{ name: 'Nashoba', nicknames: ['Noshoba', 'NV', 'Nashoba Valley'] }] };
     if (S.settings.blockedDay === undefined) S.settings.blockedDay = S.isNew ? -1 : 3;
     return S.settings;
   }
@@ -516,13 +516,11 @@
     mergeByAge(updT, function (t) { return noteAge(t) || 0; }, itemsIn('update')).forEach(function (x) {
       push('update', x, isItem(x) ? itemWhy(x) + ', needs an update' : 'In Update Needed, ' + updateText(x));
     });
-    // 2b. Blocked check-in (weekly, on your check-in day)
-    if (cfg().blockedDay === new Date().getDay()) {
-      S.blockedChecked = S.blockedChecked || {};
-      live.filter(function (t) { return t.lane === '5' && (daysAgo(t.updated) || 0) >= 7 && !(S.blockedChecked[t.id] >= weekStart()); })
-        .sort(function (a, b) { return (daysAgo(b.updated) || 0) - (daysAgo(a.updated) || 0); })
-        .forEach(function (t) { var d = daysAgo(t.updated); push('blocked', t, 'Blocked, no update in ' + plural(d, 'day') + '. Still blocked?'); });
-    }
+    // 2b. Blocked check-in (always visible; checked-this-week logic keeps them from nagging)
+    S.blockedChecked = S.blockedChecked || {};
+    live.filter(function (t) { return t.lane === '5' && (daysAgo(t.updated) || 0) >= 7 && !(S.blockedChecked[t.id] >= weekStart()); })
+      .sort(function (a, b) { return (daysAgo(b.updated) || 0) - (daysAgo(a.updated) || 0); })
+      .forEach(function (t) { var d = daysAgo(t.updated); push('blocked', t, 'Blocked, no update in ' + plural(d, 'day') + '. Still blocked?'); });
     // 3. Quick wins - tickets or items you've tagged as 15 minutes or less
     live.filter(function (t) { return S.quick[t.id]; }).forEach(function (t) { push('quick', t, 'You tagged this as a quick win'); });
     items.filter(function (a) { return S.quick[a.id] && itemLane(a) !== 'waiting' && itemLane(a) !== 'deferred'; }).forEach(function (a) { push('quick', a, 'You tagged this as a quick win'); });
@@ -852,11 +850,7 @@
       '<button data-a="settsheet" style="display:flex;align-items:center;gap:8px;padding:6px 0;border:none;background:none;color:#cbd5e1;font:inherit;font-size:13px;cursor:pointer;text-align:left">' +
       '<span style="display:inline-block;width:28px;height:16px;border-radius:999px;position:relative;flex:none;background:' + (tsOn() ? '#67e8f9' : '#2a2a3e') + '"><span style="position:absolute;top:2px;left:' + (tsOn() ? '14px' : '2px') + ';width:12px;height:12px;border-radius:50%;background:#0f0f1a"></span></span>' +
       'Log time also adds to my ServiceNow time sheet</button>';
-    h += '<div style="' + lbl + '">BLOCKED CHECK-IN DAY</div><div style="font-size:12px;color:#94a3b8;margin-bottom:6px">Once a week, your Blocked tickets with no update in 7+ days show up for a quick look. Tap again to turn it off.</div>' +
-      '<div style="display:flex;gap:4px;flex-wrap:wrap">' + [1, 2, 3, 4, 5].map(function (d) {
-        var on = c.blockedDay === d;
-        return '<button data-a="setblockday" data-id="' + d + '" style="padding:5px 10px;border-radius:999px;font:inherit;font-size:12px;font-weight:600;cursor:pointer;border:1px solid ' + (on ? '#fb7185' : '#2a2a3e') + ';background:' + (on ? '#fb7185' : 'none') + ';color:' + (on ? '#0f0f1a' : '#94a3b8') + '">' + DAY_SHORT[d] + '</button>';
-      }).join('') + '</div>';
+    h += '<div style="' + lbl + '">BLOCKED CHECK-IN</div><div style="font-size:12px;color:#94a3b8;margin-bottom:6px">Blocked tickets with no update in 7+ days always show up in your walk. Once you check one, it won’t come back until next week.</div>';
     h += '<div style="' + lbl + '">PARK DATE</div><div style="font-size:12px;color:#94a3b8;margin-bottom:6px">What \u201cPark until\u201d uses. Leave blank to pick a date each time.</div>' +
       '<div style="display:flex;gap:6px;align-items:center"><input type="date" id="snnSetPark" value="' + esc(c.parkDate || '') + '" style="' + inp() + 'width:auto;color-scheme:dark">' +
       (c.parkDate ? btn('clearpark', 'Clear', 'border:none;background:none;color:#64748b;padding:4px;font-size:12px;text-decoration:underline') : '') + '</div>' +
@@ -904,7 +898,7 @@
         b('Rest of day:') + ' a few <span style="color:#60a5fa">blue</span> cards.',
         b('End of day:') + ' Wrap up \u2192 copy to OneNote.',
         b('Friday:') + ' Weekly \u2192 copy your project update and time list.',
-        cfg().blockedDay >= 0 ? b(['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][cfg().blockedDay] + ':') + ' quick Blocked check-in (still blocked, or move to Prioritize).' : ''
+        b('Blocked:') + ' tickets stuck 7+ days show up in your walk — check in or move to Prioritize.'
       ].filter(Boolean)) +
       '<div style="font-size:12px;color:#94a3b8;margin-top:16px;padding-top:12px;border-top:1px solid #2a2a3e">A good day = purple and yellow done, plus a couple of blue.</div>' +
       '<div style="margin-top:10px">' + btn('tab-settings', '\u2699 Settings: queue days, park date, projects', 'border:none;background:none;color:#67e8f9;padding:0;font-weight:400;font-size:12px') + '</div>' +
@@ -1466,7 +1460,7 @@
         }).catch(function (e) { if (bm) { bm.textContent = 'Couldn\u2019t change the Order (' + e.message + '). Nothing changed.'; bm.style.color = '#f87171'; } });
         break;
       case 'settsheet': cfg().timesheet = !tsOn(); save(); renderSettings(); setMsg('Saved.'); if (tsOn()) loadCards(); break;
-      case 'setblockday': cfg().blockedDay = cfg().blockedDay === +id ? -1 : +id; save(); renderSettings(); setMsg('Saved.'); break;
+      case 'setblockday': break; // legacy, no longer used
       case 'setday': var dd = +id, qd = cfg().queueDays, qi = qd.indexOf(dd); if (qi >= 0) qd.splice(qi, 1); else qd.push(dd); qd.sort(); save(); renderSettings(); setMsg('Saved.'); break;
       case 'clearpark': cfg().parkDate = ''; save(); renderSettings(); setMsg('Saved.'); break;
       case 'addproj': cfg().projects.push({ name: '', nicknames: [] }); save(); renderSettings(); var ni = body.querySelectorAll('[data-f=name]'); if (ni.length) ni[ni.length - 1].focus(); break;
