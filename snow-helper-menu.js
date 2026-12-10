@@ -174,6 +174,7 @@ var tools=[
   {name:'PC Review',  icon:'📋',color:'#34d399',fn:function(){loadScript('https://dneeds52.github.io/snow-helper/snow-helper-pc-review.js')}},
   {name:'PC Approval', icon:'🏛️',color:'#a78bfa',fn:function(){loadScript('https://dneeds52.github.io/snow-helper/snow-helper-council.js')}},
   {name:"What's Next",icon:'👉',color:'#67e8f9',fn:function(){loadScript('https://dneeds52.github.io/snow-helper/snow-helper-next.js')}},
+  {name:'Huddle',     icon:'🗓️',color:'#a3e635',fn:function(){loadScript('https://dneeds52.github.io/snow-helper/snow-helper-huddle.js')}},
   {name:'_spacer'},
   {name:'_link',icon:'⚙️',color:'#a78bfa',url:'https://dneeds52.github.io/snow-helper/snow-helper-triage-tagger.html?popout=1'},
   {name:'Grabber',    icon:'📋',color:'#38bdf8',fn:grabTicket},

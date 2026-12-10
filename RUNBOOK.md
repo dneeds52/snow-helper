@@ -47,6 +47,7 @@ Nine hospital/campus sites are used across the tools: UNV, MEM, MARL, HALC, CLIN
 | `snow-helper.html` | Standalone page | Main dashboard — bookmarklet listings, email builder, triage guide, on-call schedule, order legend |
 | `snow-helper-menu.js` | Overlay (loaded by bookmarklet) | Floating toolbar with all tools accessible from any SN page |
 | `snow-helper-taskmaster.js` | Overlay (loaded by menu or bookmarklet) | Color-codes ticket list rows by Order field category |
+| `snow-helper-huddle.js` | Overlay (loaded by menu) | Huddle: read-only view of each team member's active projects (from Resource Plans) and Top 5 tickets, plus go-lives in the next 30 days; copies it formatted for OneNote |
 | `snow-helper-council.js` | Overlay (loaded by menu or bookmarklet) | PC Approval — site-by-site approval tracker for a single ticket |
 | `snow-helper-pc-review.js` | Overlay (loaded by menu or bookmarklet) | Post-Meeting Review — bulk review of ASAP PC and Discuss tickets |
 | `snow-helper-triage-tagger.html` | Standalone page (popup) | Structured triage tool — tag picker, short description builder, description template |
@@ -82,6 +83,7 @@ javascript:void(function(){var d=document;if(d.getElementById('snowHelperMenu'))
 | Stale Check | ⏰ | Finds Blocked tickets (Order 50–59) not updated in 7+ days and offers to move them to Update Needed |
 | PC Review | 📊 | Opens Post-Meeting Review overlay |
 | PC Approval | 🏛️ | Opens PC Approval overlay for the current ticket |
+| Huddle | 🗓️ | Opens the Huddle overlay: each person's active projects (name, state, Next Go Live) and Top 5, with a Copy for OneNote button. Read-only. Team list is the `TEAM` array at the top of `snow-helper-huddle.js` |
 | Triage Tagger | ⚙️ | Opens the Triage Tagger in a popup window |
 
 The menu uses `flex` layout with `overflow-x: auto` so it scrolls horizontally if the browser is narrow. Each button has `flex-shrink: 0` to prevent truncation.
