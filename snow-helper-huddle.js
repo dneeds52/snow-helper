@@ -99,9 +99,7 @@
       h += '<li><u>Projects</u><ul>' + (p.projects.length ? p.projects.map(function (x) {
         return '<li><a href="' + esc(link('pm_project', x.id)) + '">' + esc(x.name) + '</a> (' + esc(x.number) + ') – ' + esc(x.state) + (x.golive ? ' – Next go-live ' + esc(mdy(x.golive)) : '') + '</li>';
       }).join('') : '<li>No active projects</li>') + '</ul></li>';
-      var fives = p.top.filter(function (x) { return x.rank === 5; }).length;
-      var note = p.top.length > 5 ? ' <i>(' + p.top.length + ' items ranked 1–5' + (fives > 1 ? ', ' + fives + ' at #5' : '') + ' – re-rank?)</i>' : '';
-      h += '<li><u>Top 5</u>' + note + '<ul>' + (p.top.length ? p.top.slice(0, 5).map(function (x) {
+      h += '<li><u>Top 5</u><ul>' + (p.top.length ? p.top.map(function (x) {
         return '<li>#' + x.rank + ' <a href="' + esc(link(x.table, x.id)) + '">' + esc(x.number) + '</a> – ' + esc(x.name) + ' – ' + esc(x.state) + '</li>';
       }).join('') : '<li>Nothing ranked</li>') + '</ul></li>';
       h += '<li>Updates: </li></ul></li>';
