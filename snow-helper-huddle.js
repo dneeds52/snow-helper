@@ -18,7 +18,8 @@
     { name: 'Gui',      id: '2e0e454edbddaa00cdb372fc0f9619c3' },
     { name: 'Victoria', id: '79a3054e47e95e9042f9ccdf016d431e' }
   ];
-  var GOLIVE_DAYS = 30;
+  var GOLIVE_DAYS = 30;  // go-lives within this many days AFTER the huddle date
+  var HUDDLE_DAY = 3;    // huddle weekday (0=Sun .. 3=Wed); the go-live window is counted from the next one
 
   var MOCK = window.SNHUDDLE_MOCK || null; // preview/testing only
   var tok = MOCK ? 'mock' : window.g_ck;
@@ -44,6 +45,8 @@
   function link(table, id) { return BASE + '/' + table + '.do?sys_id=' + id; }
   function ymd(s) { var m = String(s || '').match(/(\d{4})-(\d{2})-(\d{2})/); return m ? m[1] + '-' + m[2] + '-' + m[3] : ''; }
   function mdy(s) { var d = ymd(s); if (!d) return ''; var p = d.split('-'); return (+p[1]) + '/' + (+p[2]) + '/' + p[0].slice(2); }
+  function huddleDate() { var n = new Date(); n.setHours(0, 0, 0, 0); n.setDate(n.getDate() + ((HUDDLE_DAY - n.getDay() + 7) % 7)); return n; }
+  function ymdOf(dt) { return dt.getFullYear() + '-' + ('0' + (dt.getMonth() + 1)).slice(-2) + '-' + ('0' + dt.getDate()).slice(-2); }
   function daysUntil(s) { var d = ymd(s); if (!d) return null; var t = new Date(d + 'T00:00:00'), n = new Date(); n.setHours(0, 0, 0, 0); return Math.round((t - n) / 86400000); }
   // the "Next Go Live" field is a custom field; find it by name so we don't depend on its exact name
   function goLiveOf(p) { var k = Object.keys(p).filter(function (k) { return /go_?live/i.test(k); }); for (var i = 0; i < k.length; i++) { var x = v(p[k[i]]); if (ymd(x)) return x; } return ''; }
@@ -76,7 +79,7 @@
           return { name: t.name, projects: proj, top: top };
         });
         var lives = [];
-        people.forEach(function (pp) { pp.projects.forEach(function (p) { var d = daysUntil(p.golive); if (d !== null && d >= 0 && d <= GOLIVE_DAYS) lives.push({ when: p.golive, name: p.name, number: p.number, who: pp.name }); }); });
+        people.forEach(function (pp) { pp.projects.forEach(function (p) { var d = daysUntil(p.golive); if (d !== null && d >= 0 && d <= GOLIVE_DAYS + daysUntil(ymdOf(huddleDate()))) lives.push({ when: p.golive, name: p.name, number: p.number, who: pp.name }); }); });
         var lv = {}; lives = lives.filter(function (l) { var k = l.number; if (lv[k]) { lv[k].who += ', ' + l.who; return false; } lv[k] = l; return true; });
         lives.sort(function (a, b) { return ymd(a.when) < ymd(b.when) ? -1 : 1; });
         return { people: people, lives: lives };
@@ -87,8 +90,9 @@
   /* ---------------- render (same HTML is used on screen and for OneNote) ---------------- */
   function buildHtml(d) {
     var h = '<div style="font-family:Calibri,Arial,sans-serif;font-size:11pt">';
-    h += '<p><b>Upcoming LIVES (next ' + GOLIVE_DAYS + ' days, from project Next Go Live)</b></p><ul>';
-    h += d.lives.length ? d.lives.map(function (l) { return '<li>' + esc(mdy(l.when)) + ' – ' + esc(l.name) + ' (' + esc(l.number) + ') – ' + esc(l.who) + '</li>'; }).join('') : '<li>None in the next ' + GOLIVE_DAYS + ' days</li>';
+    var hd = huddleDate(), end = new Date(hd); end.setDate(end.getDate() + GOLIVE_DAYS);
+    h += '<p><b>Upcoming LIVES (through ' + mdy(ymdOf(end)) + ', 30 days after the ' + mdy(ymdOf(hd)) + ' huddle)</b></p><ul>';
+    h += d.lives.length ? d.lives.map(function (l) { return '<li>' + esc(mdy(l.when)) + ' – ' + esc(l.name) + ' (' + esc(l.number) + ') – ' + esc(l.who) + '</li>'; }).join('') : '<li>None in that window</li>';
     h += '</ul><p><b>Team updates</b></p><ul>';
     d.people.forEach(function (p) {
       h += '<li><b>' + esc(p.name) + '</b><ul>';
