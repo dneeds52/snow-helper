@@ -173,16 +173,38 @@
   bar.style.cssText = 'position:sticky;top:0;background:#1a1a2e;color:#e2e8f0;padding:8px 12px;display:flex;align-items:center;gap:8px';
   bar.innerHTML = '<b style="color:#a78bfa;flex:1">🗓️ Huddle – team projects &amp; Top 5</b>';
   function mkBtn(label) { var b = document.createElement('button'); b.textContent = label; b.style.cssText = 'font:13px system-ui;padding:4px 10px;border:1px solid #a78bfa;border-radius:4px;background:rgba(0,0,0,.2);color:#e2e8f0;cursor:pointer'; bar.appendChild(b); return b; }
+  // "Show" picker: one person or Everyone, remembered in this browser
+  var PICK_KEY = 'snHuddle_who';
+  var pick = document.createElement('select');
+  pick.style.cssText = 'font:13px system-ui;padding:3px 6px;border:1px solid #a78bfa;border-radius:4px;background:#1a1a2e;color:#e2e8f0';
+  pick.innerHTML = '<option value="all">Everyone</option>' + TEAM.map(function (t) { return '<option value="' + t.id + '">' + esc(t.name) + '</option>'; }).join('');
+  pick.value = (function () {
+    var saved = ''; try { saved = localStorage.getItem(PICK_KEY) || ''; } catch (e) {}
+    if (saved === 'all' || TEAM.some(function (t) { return t.id === saved; })) return saved;
+    // first time: start on you, if you're on the team
+    var me = ''; try { me = (window.g_user && (g_user.userID || g_user.userId)) || ''; } catch (e) {}
+    return TEAM.some(function (t) { return t.id === me; }) ? me : 'all';
+  })();
+  bar.appendChild(pick);
   var copyBtn = mkBtn('Copy for OneNote'), refBtn = mkBtn('Refresh'), xBtn = mkBtn('✕');
   var body = document.createElement('div'); body.style.cssText = 'padding:10px 16px';
   ov.appendChild(bar); ov.appendChild(body); document.body.appendChild(ov);
   copyBtn.style.display = 'none';
   xBtn.onclick = function () { ov.remove(); };
-  var html = '';
+  var html = '', data = null;
+  // keep only the picked person (and the go-lives they're on); Everyone keeps it all
+  function picked(d) {
+    if (pick.value === 'all') return d;
+    var who = TEAM.filter(function (t) { return t.id === pick.value; })[0];
+    return { people: d.people.filter(function (p) { return p.id === pick.value; }),
+             lives: d.lives.filter(function (l) { return (', ' + l.who + ',').indexOf(', ' + who.name + ',') >= 0; }) };
+  }
+  function show() { if (!data) return; var d = picked(data); html = buildHtml(d, true); body.innerHTML = buildHtml(d, false); }
+  pick.onchange = function () { try { localStorage.setItem(PICK_KEY, pick.value); } catch (e) {} show(); };
   function run() {
     copyBtn.style.display = 'none';
     body.innerHTML = '<p>Loading from ServiceNow…</p>';
-    loadAll().then(function (d) { html = buildHtml(d, true); body.innerHTML = buildHtml(d, false); copyBtn.style.display = 'inline-block'; })
+    loadAll().then(function (d) { data = d; show(); copyBtn.style.display = 'inline-block'; })
       .catch(function (e) { body.innerHTML = '<p style="color:#b91c1c">Couldn’t load (' + esc(e && e.message) + '). Make sure you’re signed in to ServiceNow and try Refresh.</p>'; });
   }
   copyBtn.onclick = function () { copyHtml(html, copyBtn); };
