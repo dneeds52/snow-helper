@@ -1,7 +1,7 @@
 /* What's Next - one-ticket-at-a-time walk through your assigned work, in triage-process order.
    Loaded by the SNOW menu bookmarklet (snow-helper-menu.js) on any ServiceNow page.
-   Reads ServiceNow; the only thing it ever changes is a ticket's due date, and only when you click
-   Park until / Bring back.
+   Reads ServiceNow; it only changes a ticket when you click: due date (Park / Bring back / Schedule)
+   and Order (Schedule, Unblocked, or Quick win on a Blocked ticket).
    Your own state (skips, quick-win tags, ad-hoc items, daily wrap-ups) is saved in this browser
    (localStorage on the ServiceNow site), so it is private to you.
    Show/hide uses element.style.display only (repo rule). */
@@ -512,7 +512,8 @@
       push('initial', x, isItem(x) ? itemWhy(x) : 'No Order set yet, needs initial action');
     });
     // 2. Update Needed - the 00-19 lane (stalest first), mixed with items; then stale Prioritize tickets
-    var updT = live.filter(function (t) { return t.lane === '0' || t.lane === '1'; }).sort(function (a, b) { return (noteAge(b) || 0) - (noteAge(a) || 0); });
+    //    (10-19 tickets you tagged as a quick win go to Quick win below instead)
+    var updT = live.filter(function (t) { return (t.lane === '0' || t.lane === '1') && !(t.lane === '1' && S.quick[t.id]); }).sort(function (a, b) { return (noteAge(b) || 0) - (noteAge(a) || 0); });
     mergeByAge(updT, function (t) { return noteAge(t) || 0; }, itemsIn('update')).forEach(function (x) {
       push('update', x, isItem(x) ? itemWhy(x) + ', needs an update' : 'In Update Needed, ' + updateText(x));
     });
@@ -750,7 +751,7 @@
     var wsb = waitState(it);
     if (wsb && wsb.back) h += '<div style="font-size:12px;color:#34d399;margin-top:6px">' + (wsb.back === 'reply' ? 'They replied. Back on your list.' : 'Waiting time\u2019s up. Back on your list.') + '</div>';
     if (S.parked && S.parked[it.id] && it.due && !isParked(it)) h += '<div style="font-size:12px;color:#34d399;margin-top:6px">Parked until ' + esc(shortDate(it.due)) + ', back on your list</div>';
-    if (isTicket) h += '<div style="font-size:12px;color:#64748b;margin-top:6px">' + esc([LANES[it.lane], it.priority].filter(Boolean).join(' \u00b7 ')) +
+    if (isTicket) h += '<div style="font-size:12px;color:#64748b;margin-top:6px">' + esc([it.lane === '1' && S.quick[it.id] ? 'Quick win' : LANES[it.lane], it.priority].filter(Boolean).join(' \u00b7 ')) +
       (it.unassigned ? '<div style="margin-top:6px"><span style="white-space:nowrap;font-size:11px;font-weight:700;padding:1px 7px;border-radius:999px;background:#fbbf2422;color:#fbbf24;border:1px solid #fbbf2455">Unassigned \u00b7 group queue</span></div>' : '') + '</div>';
     h += '</div>';
     h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">';
@@ -781,7 +782,7 @@
       btn('waitset', '2 hrs', 'border:1px solid #2a2a3e;background:none;color:#e2e8f0;padding:5px 9px;font-size:12px', it.id).replace('data-a="waitset"', 'data-a="waitset" data-h="2"') + '</span></div>';
     h += '<div style="display:flex;gap:8px;flex-wrap:wrap">' + btn('skip', 'Skip for today', 'border:1px solid #2a2a3e;background:none;color:#94a3b8', it.id);
     h += btn('pin', (S.pin && S.pin[it.id]) ? '\u2b07 Not important' : '\u2b06 Important', 'border:1px solid #2a2a3e;background:none;color:' + ((S.pin && S.pin[it.id]) ? '#f87171' : '#94a3b8'), it.id);
-    h += btn('quick', S.quick[it.id] ? '\u2605 Quick win (untag)' : '\u2606 Quick win', 'border:1px solid #2a2a3e;background:none;color:' + (S.quick[it.id] ? '#fb923c' : '#94a3b8'), it.id);
+    h += btn('quick', S.quick[it.id] ? '\u2605 Quick win (untag)' : '\u2606 Quick win' + (isTicket && it.lane === '5' ? ' \u2192 Order 10' : ''), 'border:1px solid #2a2a3e;background:none;color:' + (S.quick[it.id] ? '#fb923c' : '#94a3b8'), it.id);
     h += '</div>';
     if (!isTicket) h += '<div style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:12px;color:#94a3b8">Move to ' +
       '<select data-a="movelane" data-id="' + it.id + '" style="padding:5px 7px;background:#1a1a2e;border:1px solid #2a2a3e;border-radius:6px;color:#e2e8f0;font:inherit;font-size:12px;color-scheme:dark">' + laneOptions(itemLane(it)) + '</select></div>';
@@ -898,7 +899,7 @@
         b('Rest of day:') + ' a few <span style="color:#60a5fa">blue</span> cards.',
         b('End of day:') + ' Wrap up \u2192 copy to OneNote.',
         b('Friday:') + ' Weekly \u2192 copy your project update and time list.',
-        b('Blocked:') + ' tickets stuck 7+ days show up in your walk — check in or move to Prioritize.'
+        b('Blocked:') + ' tickets stuck 7+ days show up in your walk — check in, move to Prioritize, or tag Quick win (sets Order 10).'
       ].filter(Boolean)) +
       '<div style="font-size:12px;color:#94a3b8;margin-top:16px;padding-top:12px;border-top:1px solid #2a2a3e">A good day = purple and yellow done, plus a couple of blue.</div>' +
       '<div style="margin-top:10px">' + btn('tab-settings', '\u2699 Settings: queue days, park date, projects', 'border:none;background:none;color:#67e8f9;padding:0;font-weight:400;font-size:12px') + '</div>' +
@@ -1434,6 +1435,23 @@
     }
   });
 
+  /* Quick win on a Blocked ticket: Order 10 in ServiceNow, so it sorts to the top there and moves to the Quick win step here */
+  var quickBusy = {};
+  function quickOrder(t, on) {
+    if (quickBusy[t.id]) return; quickBusy[t.id] = 1;
+    var from = t.order, to = on ? '10' : S.quickPrev[t.id];
+    setOrder(t, to).then(function () {
+      delete quickBusy[t.id];
+      t = byId(t.id) || t; t.order = to; t.lane = laneKey(to);
+      if (on) {
+        S.quick[t.id] = TODAY; S.quickPrev[t.id] = from;
+        var sn = S.seen[TODAY] || [], i = sn.indexOf(t.id); if (i >= 0) sn.splice(i, 1); // so it still comes up as a quick win
+      } else { delete S.quick[t.id]; delete S.quickPrev[t.id]; }
+      delete S.cur; save(); render();
+      showUndo(t.number + (on ? ' is a quick win (Order 10).' : ' is back to Order ' + to + '.'), on ? function () { quickOrder(byId(t.id) || t, false); } : null);
+    }).catch(function (e) { delete quickBusy[t.id]; showUndo('Couldn\u2019t change the Order (' + e.message + '). Nothing changed.', null); });
+  }
+
   /* ---------------- events ---------------- */
   ov.addEventListener('click', function (e) {
     var tb = e.target.closest('[data-tab]'); if (tb) { setTab(tb.getAttribute('data-tab')); return; }
@@ -1495,7 +1513,13 @@
       case 'next': if (seen.indexOf(id) < 0) seen.push(id); save(); render(); break;
       case 'back': seen.pop(); save(); render(); break;
       case 'skip': S.skip[id] = TODAY; save(); render(); break;
-      case 'quick': if (S.quick[id]) delete S.quick[id]; else S.quick[id] = TODAY; save(); render(); break;
+      case 'quick':
+        // Blocked tickets: tagging also sets Order 10 (untagging puts the old Order back)
+        var qt = byId(id); S.quickPrev = S.quickPrev || {};
+        if (qt && !S.quick[id] && qt.lane === '5') { quickOrder(qt, true); break; }
+        if (qt && S.quick[id] && S.quickPrev[id] && String(qt.order) === '10') { quickOrder(qt, false); break; }
+        delete S.quickPrev[id];
+        if (S.quick[id]) delete S.quick[id]; else S.quick[id] = TODAY; save(); render(); break;
       case 'park': park(id, parkDate()); break;
       case 'parkother': var po = document.getElementById('snnParkOther'); po.style.display = po.style.display === 'none' ? 'inline-flex' : 'none'; break;
       case 'parkgo': var dv2 = document.getElementById('snnParkDate').value; if (!dv2) { parkMsg('Pick a date first.', true); break; } park(id, dv2); break;
